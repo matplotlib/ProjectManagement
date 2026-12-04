@@ -108,37 +108,40 @@ def get_team_note_url(note_id: str) -> str:
 
 
 def save_to_hackmd(
-    api_token: str,
+    api_token: str | None,
     note_id: str,
     contents: str,
     debug_path: Path | None = None
 ) -> None:
-    if (debug_path):
+    if debug_path is not None:
         write_contents(debug_path / "output" / f"{note_id}.md", contents)
-    else:
+    elif api_token is not None:
         call_hackmd_api(
             api_token,
             url=get_team_note_url(note_id),
             json={"content": contents},
             method="PATCH"
         )
-
+    else:
+        raise ValueError("Either debug_path or api_token must be provided")
 
 def load_from_hackmd(
-    api_token: str,
+    api_token: str | None,
     note_id: str,
     debug_path: Path | None = None
 ) -> str:
-    if debug_path:
+    if debug_path is not None:
         local_md_path = debug_path / "input" / f"{note_id}.md"
         with open(local_md_path, "r", encoding="utf-8") as f:
             contents = f.read()
         return contents
-    else:
+    elif api_token is not None:
         url = get_team_note_url(note_id)
         response_dict = call_hackmd_api(api_token, url)
         return response_dict["content"]
-
+    else:
+        raise ValueError("Either debug_path or api_token must be provided")
+        
 
 def get_date_from_heading(heading: str) -> date | None:
     """Attempts to extract a date from a Level 1 Heading (#)."""
@@ -298,10 +301,11 @@ def import_meetings(
     in_meetings: list[Meeting]
 ) -> None:
     year_month_re = re.compile(r"\d{4}_\d{2}")
-    meetings_by_month = defaultdict(list)
+    meetings_by_month = defaultdict(dict)
 
     def add_meeting(meeting: Meeting) -> None:
-        meetings_by_month[(meeting.date.year, meeting.date.month)].append(meeting)
+        key = (meeting.date.year, meeting.date.month)
+        meetings_by_month[key][meeting.date] = meeting
 
     # Grab all existing meetings
     for path in archive_path.rglob("*.md"):
@@ -309,11 +313,11 @@ def import_meetings(
             for meeting in get_meetings_from_archive_path(path):
                 add_meeting(meeting)
 
-    # Add new meetings
+    # Add new meetings (overwrite existing meetings)
     for meeting in in_meetings:
         add_meeting(meeting)
 
-    if len(meetings_by_month) == 0:
+    if not meetings_by_month:
         return
 
     min_year = min(year for year, month in meetings_by_month)
@@ -322,11 +326,11 @@ def import_meetings(
     for year in range(min_year, max_year + 1):
         for month in range(1, 13):
             meetings = sorted(
-                meetings_by_month[(year, month)],
+                meetings_by_month[(year, month)].values(),
                 key=lambda meeting: meeting.date
             )
 
-            if len(meetings) == 0:
+            if not meetings:
                 continue
 
             month_date = date(year, month, 1)
@@ -359,9 +363,8 @@ def main():
             token_path = repo_path / ".hackmd_api_token"
             if token_path.exists():
                 api_token = token_path.read_text().strip()
-
-    if api_token is None:
-        raise ValueError("A HackMD API token was not found")
+        if api_token is None:
+            raise ValueError("A HackMD API token was not found")
 
     for meeting_data_dict in MEETING_DATA:
         note_id = meeting_data_dict["note_id"]
